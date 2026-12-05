@@ -21,16 +21,20 @@ fi
 PORT=${PORT:-18100}
 WORK=$(mktemp -d)
 PID=""
+PID2=""
+stop_pid() {
+  [ -n "$1" ] || return 0
+  kill "$1" 2>/dev/null || true
+  # A server that ignores SIGTERM must not make `wait` hang the job: give it
+  # two seconds, then SIGKILL.
+  n=0
+  while kill -0 "$1" 2>/dev/null && [ "$n" -lt 20 ]; do sleep 0.1; n=$((n + 1)); done
+  kill -9 "$1" 2>/dev/null || true
+  wait "$1" 2>/dev/null || true
+}
 cleanup() {
-  if [ -n "$PID" ]; then
-    kill "$PID" 2>/dev/null || true
-    # A server that ignores SIGTERM must not make `wait` hang the job: give it
-    # two seconds, then SIGKILL.
-    n=0
-    while kill -0 "$PID" 2>/dev/null && [ "$n" -lt 20 ]; do sleep 0.1; n=$((n + 1)); done
-    kill -9 "$PID" 2>/dev/null || true
-    wait "$PID" 2>/dev/null || true
-  fi
+  stop_pid "$PID"
+  stop_pid "$PID2"
   rm -rf "$WORK"
 }
 trap cleanup EXIT INT TERM
@@ -191,6 +195,67 @@ icon_check() { # $1 = what it is, $2 = curl args
 }
 icon_check "GET returns an image, not a 404" ""
 icon_check "HEAD answers with a type and a length" "-X HEAD"
+
+# --- the HTTPS relay with the shipped addresses ------------------------------
+# WebServerIPAddress=default is resolved to the LAN address for the web service,
+# but the relay was handed the raw string and asked the resolver for a host
+# called "default". With RelayHTTPS=1 and an otherwise shipped config, the relay
+# never started: "Relay Service: error (listen tcp: lookup default ...)". Found
+# moving a MikroTik install from the Pascal build, where the same ini worked.
+# Every phase above pins 127.0.0.1, which is why none of them could see it.
+relay_phase() { # $1 = web port, $2 = relay port
+  mkdir -p "$WORK/relay"
+  cp "$BIN" "$WORK/relay/viritin"
+  cat > "$WORK/relay/viritin.ini" <<EOF
+[Configuration]
+INIVersion=1.2.2
+MessageInfoLevel=4
+IPAddress=default
+RelayHTTPS=1
+RelayPort=$2
+[WebServer]
+WebServerIPAddress=default
+WebServerPort=$1
+[DNSServer]
+Enable=0
+[RadioBrowser]
+Enable=0
+[MyStations]
+Enable=0
+EOF
+  ( cd "$WORK/relay" && exec ./viritin > server.log 2>&1 ) &
+  PID2=$!
+  # The web service is the last thing started, so once it answers the relay has
+  # either bound or logged why not. It is on the LAN address, so ask the log
+  # which one rather than assuming loopback.
+  host=""
+  i=0
+  while [ "$i" -lt 50 ]; do
+    host=$(sed -n "s/.*Web Service: listening on: \(.*\):$1\$/\1/p" "$WORK/relay/server.log" | head -1)
+    if [ -n "$host" ] && curl -fsS --noproxy '*' --max-time 5 -o /dev/null \
+         "http://$host:$1/setupapp/x/loginxml.asp?token=0" 2>/dev/null; then
+      break
+    fi
+    kill -0 "$PID2" 2>/dev/null || break
+    i=$((i + 1))
+    sleep 0.2
+  done
+  if grep -q "Relay Service: error" "$WORK/relay/server.log"; then
+    echo "  FAIL the relay starts with WebServerIPAddress=default"
+    sed -n 's/^/       /; /Relay Service/p' "$WORK/relay/server.log"
+    fail=1
+  elif [ -n "$host" ] && curl -s --noproxy '*' --max-time 5 -o /dev/null "http://$host:$2/" 2>/dev/null; then
+    echo "  ok   the relay starts with WebServerIPAddress=default, on $host:$2"
+  else
+    echo "  FAIL the relay starts with WebServerIPAddress=default (nothing on ${host:-?}:$2)"
+    sed -n 's/^/       /p' "$WORK/relay/server.log"
+    fail=1
+  fi
+  stop_pid "$PID2"
+  PID2=""
+}
+echo "The HTTPS relay with the shipped addresses"
+relay_phase "${RELAY_WEB_PORT:-18110}" "${RELAY_PORT:-18111}"
 
 if [ "$fail" -ne 0 ]; then
   echo "--- server log ---" >&2

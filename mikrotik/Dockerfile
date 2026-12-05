@@ -4,10 +4,13 @@
 #
 # Build from the repository root: docker buildx build -f mikrotik/Dockerfile .
 
-FROM --platform=$BUILDPLATFORM golang:1.24-bookworm AS build
+# The Go version must satisfy go.mod's `go` line: the official image sets
+# GOTOOLCHAIN=local, so an older one refuses to build rather than fetching.
+FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS build
 ARG TARGETARCH
 WORKDIR /src
-COPY go.mod ./
+COPY go.mod go.sum ./
+RUN go mod download
 COPY main.go ./
 COPY internal internal/
 RUN set -e; \

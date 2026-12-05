@@ -7,8 +7,8 @@ If you own a MikroTik router with container support, you don't need a separate m
 - AVRs use the router as their DNS server (default when they get their address from the router's DHCP server).
 
 The files used below are in the [mikrotik](../mikrotik) directory of this repository:
-- `Dockerfile` - compiles Viritin from this repository's source with `script/build.sh` and packs it in a Debian bookworm-slim based image with SQLite3 and OpenSSL libraries. Default config files come from `cfg/`.
-- `entrypoint.sh` - on first start, copies the default `viritin.ini` and config files to `/data`, then runs Viritin.
+- `Dockerfile` - cross-compiles Viritin from this repository's Go source (`CGO_ENABLED=0`, a static binary) and packs it in a Debian bookworm-slim based image with CA certificates. Default config files come from `cfg/`.
+- `entrypoint.sh` - on first start, renames a `retuner.ini` or `ytuner.ini` found in `/data` to `viritin.ini`, or else copies the default one, adds any missing config files, then runs Viritin.
 - `build.sh` - builds the image and saves it as a tar file ready for RouterOS.
 
 All Viritin state (`viritin.ini`, `config`, `cache`, `db`) lives in `/data`, which is mounted from the router's disk. Updating or recreating the container keeps your stations, bookmarks and database.
@@ -30,7 +30,7 @@ On any x86_64 Linux machine with Docker (buildx), no ARM emulation needed:
 $ cd mikrotik
 $ ./build.sh arm64
 ...
--rw------- 1 user user 18M viritin-arm64.tar
+-rw------- 1 user user 108M viritin-arm64.tar
 ```
 
 Use `./build.sh amd64` for x86/CHR routers, or to test the image on your PC first:
@@ -86,7 +86,8 @@ container,info,debug retuner: 25-10-26 15:28:37 : Inf : Checking local database.
 container,info,debug retuner: 25-10-26 15:28:37 : Inf : Local database is ready.
 container,info,debug retuner: 25-10-26 15:28:37 : Inf : Web Service: listening on: 192.168.88.5:80.
 ```
-On the very first start, Viritin logs `Preparing local database` and downloads the whole Radio-browser.info database first, which takes about 5 minutes on an RB5009. Once the container is running, the tar file and the `tmp` directory are no longer needed:
+On the very first start, Viritin logs `Preparing local database` and downloads the whole Radio-browser.info database first, which takes about 5 minutes on an RB5009.
+>Tip: `all.api.radio-browser.info` picks a mirror for you, and a mirror that answers the full station list with `502` makes Viritin log `Radio Browser is DISABLED` until its next start. If that happens, set `RBAPIURL` in `viritin.ini` to one mirror from http://all.api.radio-browser.info/json/servers (e.g. `https://de1.api.radio-browser.info`) and restart the container. Once the container is running, the tar file and the `tmp` directory are no longer needed:
 ```
 /container config set tmpdir=""
 /file remove usb1/viritin/tmp
@@ -128,8 +129,8 @@ With `RBCacheTTL=0` the station database is never refreshed. To get a fresh copy
 ```
 /file remove usb1/viritin/data/db/rb.db
 ```
-### Coming from a YTuner container
-Keep your YTuner container's mount list and point the new container at the same `/data`. On first start the entrypoint renames `/data/ytuner.ini` to `viritin.ini`, keeping every setting, and the existing station database, config files and bookmarks are used as they are. `/ytuner/` URLs your AVR stored are still served.
+### Coming from a YTuner or Retuner container
+Keep your old container's mount list and point the new container at the same `/data`. On first start the entrypoint renames `/data/retuner.ini` (or `/data/ytuner.ini`) to `viritin.ini`, keeping every setting, and the existing station database (an `rb.db` built by the Pascal versions is read as it is), config files and bookmarks are used as they are. `/ytuner/` and `/retuner/` URLs your AVR stored are still served.
 
 To keep a way back, stop the old container rather than removing it, and use a new `root-dir` for the new one (both can use the same veth interface, as long as only one runs):
 ```
@@ -138,7 +139,7 @@ To keep a way back, stop the old container rather than removing it, and use a ne
 /container add name=retuner file=usb1/ytuner/retuner-arm64.tar interface=veth-ytuner root-dir=usb1/ytuner/root-retuner mountlists=ytuner hostname=retuner logging=yes start-on-boot=yes
 /container start retuner
 ```
-To go back, rename `viritin.ini` to `ytuner.ini` in the data directory, stop `retuner` and start `ytuner`.
+To go back, rename `viritin.ini` back to `ytuner.ini` (or `retuner.ini`) in the data directory, stop the new container and start the old one.
 >Tip: Radio-browser.info servers return only 1000 stations for requests without an explicit `limit`, and YTuner 1.2.6 sends none. If your database holds only about 1000 stations, remove `rb.db` as shown above and Viritin builds a complete one.
 ## Summary
 Viritin uses about 50MB of RAM on an RB5009 with `catPermMemDB` cache and the full Radio-browser.info database (~70,000 stations), so it runs comfortably next to the usual router tasks.

@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Calendar Versioning](https://calver.org/).
 
+## [Unreleased]
+
+### Fixed
+- The HTTPS relay was handed the raw `WebServerIPAddress` value, so with the shipped `default` and `RelayHTTPS=1` it failed to start (`lookup default`). It now binds the same resolved address as the web service; `smoke-test.sh` checks it with the shipped addresses.
+- The MikroTik image did not build: `.dockerignore` still whitelisted the Pascal sources and hid `main.go`, `go.mod`, `go.sum` and `internal/`, and the build stage used Go 1.24 against `go.mod`'s 1.26.
+- The MikroTik entrypoint now also carries over `retuner.ini`, not only `ytuner.ini`; a Retuner install upgraded to Viritin started from default settings.
+
 ## [26.11.25.403] - 2026-11-25
 
 ### Fixed

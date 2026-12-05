@@ -218,7 +218,9 @@ func main() {
 	if cfg.Bool("Configuration", "RelayHTTPS") {
 		rl := &relay.Server{Resolve: srv.RelayResolve, Playlists: cfg.Bool("Configuration", "ResolvePlaylists"),
 			Resolver: &playlist.Resolver{UserAgent: "Viritin/" + config.AppVersion}, UserAgent: "Viritin/" + config.AppVersion}
-		if err := rl.Start(cfg.Str("WebServer", "WebServerIPAddress"), cfg.Int("Configuration", "RelayPort", 8888)); err != nil {
+		// The resolved bind address, not the raw key: "default" is not a host, and
+		// passing it through made the relay fail to start on a shipped config.
+		if err := rl.Start(bind, cfg.Int("Configuration", "RelayPort", 8888)); err != nil {
 			log.Printf("Relay Service: error (%v)", err)
 		}
 	}
